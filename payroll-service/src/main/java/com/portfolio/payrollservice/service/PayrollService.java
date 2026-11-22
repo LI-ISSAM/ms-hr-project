@@ -6,6 +6,7 @@ import com.portfolio.payrollservice.client.ResilientLeaveClient;
 import com.portfolio.payrollservice.dto.CreationResult;
 import com.portfolio.payrollservice.entity.Payslip;
 import com.portfolio.payrollservice.repository.PayslipRepository;
+import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -97,4 +98,31 @@ public class PayrollService {
         Payslip saved = tx.execute(status -> repo.save(p));
         return new CreationResult<>(saved, true);
     }
+    @Transactional
+    public Payslip updateBonus(Long id, BigDecimal bonus) {
+        if (bonus != null && bonus.signum() < 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "bonus must be >= 0");
+        }
+        Payslip payslip = findById(id);                                      // 404 si inconnue
+
+        BigDecimal newBonus = (bonus == null) ? BigDecimal.ZERO : bonus;
+        BigDecimal unpaidDeduction = (payslip.getUnpaidLeaveDeducation() == null)
+                ? BigDecimal.ZERO : payslip.getUnpaidLeaveDeducation();
+
+        // Même règle que la génération, mais sans appel distant : salaire de base et
+        // retenue sans solde sont ceux déjà enregistrés sur la fiche
+        BigDecimal gross = payslip.getBaseSalary().subtract(unpaidDeduction).add(newBonus);
+        BigDecimal deductions = gross.multiply(DEDUCTION_RATE).setScale(2, RoundingMode.HALF_UP);
+
+        payslip.setBonus(newBonus);
+        payslip.setDeductions(deductions);
+        payslip.setNetSalary(gross.subtract(deductions));
+        return repo.save(payslip);
+    }
+
+    @Transactional
+    public void delete(Long id) {
+        repo.delete(findById(id));
+    }
+
 }

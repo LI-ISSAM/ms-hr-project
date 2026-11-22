@@ -3,8 +3,11 @@ package com.portfolio.leaveservice.controller;
 
 import com.portfolio.leaveservice.client.UnpaidDaysDto;
 import com.portfolio.leaveservice.dto.CreationResult;
+import com.portfolio.leaveservice.dto.LeaveDetailsDto;
+import com.portfolio.leaveservice.dto.LeaveUpdateRequest;
 import com.portfolio.leaveservice.entity.LeaveRequest;
 import com.portfolio.leaveservice.entity.LeaveStatus;
+import com.portfolio.leaveservice.service.LeaveAggregationService;
 import com.portfolio.leaveservice.service.LeaveService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -19,6 +22,7 @@ import java.util.List;
 public class LeaveController {
 
     private final LeaveService service;
+    private final LeaveAggregationService aggregationService;
 
     @GetMapping
     public List<LeaveRequest> all() {
@@ -60,14 +64,28 @@ public class LeaveController {
     }
     @PutMapping("/{id}")
     @ResponseStatus(HttpStatus.CREATED)
-    public LeaveRequest update(@PathVariable Long id,@RequestBody LeaveRequest req) {return service.update(id,req);}
+    public LeaveRequest update(@PathVariable Long id,@RequestBody LeaveUpdateRequest req) {return service.update(id,req);}
     @PutMapping("/{id}/approve")
     public LeaveRequest approve(@PathVariable Long id) {
         return service.changeStatus(id, LeaveStatus.APPROVED);
+    }
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@PathVariable Long id) {
+        service.delete(id);
     }
 
     @PutMapping("/{id}/reject")
     public LeaveRequest reject(@PathVariable Long id) {
         return service.changeStatus(id, LeaveStatus.REJECTED);
+    }
+
+    @GetMapping("/{id}/details")
+    public LeaveDetailsDto details (@PathVariable Long id){
+        return aggregationService.getDetails(id);
+    }
+    @GetMapping("/details")
+    public List<LeaveDetailsDto> listDetails(@RequestParam(required = false) LeaveStatus status){
+        return aggregationService.listDetails(status);
     }
 }

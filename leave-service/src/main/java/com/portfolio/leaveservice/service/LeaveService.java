@@ -3,12 +3,14 @@ package com.portfolio.leaveservice.service;
 import com.portfolio.leaveservice.client.EmployeeDto;
 import com.portfolio.leaveservice.client.ResilientEmployeeClient;
 import com.portfolio.leaveservice.dto.CreationResult;
+import com.portfolio.leaveservice.dto.LeaveUpdateRequest;
 import com.portfolio.leaveservice.dto.NotificationEmailDto;
 import com.portfolio.leaveservice.entity.LeaveRequest;
 import com.portfolio.leaveservice.entity.LeaveStatus;
 import com.portfolio.leaveservice.entity.LeaveType;
 import com.portfolio.leaveservice.messaging.NotificationPublisher;
 import com.portfolio.leaveservice.repository.LeaveRequestRepository;
+import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.AmqpException;
@@ -172,17 +174,36 @@ public class LeaveService {
     }
 
 
-    public LeaveRequest update(Long id, LeaveRequest r){
-        LeaveRequest exist = repo.findById(id).orElseThrow(() ->
-                new ResponseStatusException(HttpStatus.NOT_FOUND, "Leave not found: " + id));
-        exist.setStartDate(r.getStartDate());
-        exist.setEndDate(r.getEndDate());
-        exist.setType(r.getType());
-        exist.setStatus(r.getStatus());
-        exist.setReason(r.getReason());
+    @Transactional
+    public LeaveRequest update(Long id, LeaveUpdateRequest req) {
+        LeaveRequest leave = findById(id);                                   // 404 si inconnu
 
-        return repo.save(exist);
+        if (leave.getStatus() != LeaveStatus.PENDING) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Only a pending request can be modified");
+        }
+        if (req.startDate() == null || req.endDate() == null || req.type() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "startDate, endDate and type are required");
+        }
+        if (req.endDate().isBefore(req.startDate())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "endDate must be >= startDate");
+        }
 
+        leave.setStartDate(req.startDate());
+        leave.setEndDate(req.endDate());
+        leave.setType(req.type());
+        leave.setReason(req.reason());
+        return repo.save(leave);
     }
 
+    @Transactional
+    public void delete(Long id) {
+        LeaveRequest leave = findById(id);                                   // 404 si inconnu
+        if (leave.getStatus() != LeaveStatus.PENDING) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Only a pending request can be cancelled");
+        }
+        repo.delete(leave);
+    }
 }
