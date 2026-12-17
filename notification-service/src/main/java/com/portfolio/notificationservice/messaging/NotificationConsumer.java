@@ -1,37 +1,47 @@
 package com.portfolio.notificationservice.messaging;
 
-import com.portfolio.notificationservice.config.RabbitConfig;
 import com.portfolio.notificationservice.dto.NotificationEmailDto;
+import com.portfolio.notificationservice.messaging.event.NotificationEmailRequestedEvent;
 import com.portfolio.notificationservice.service.NotificationService;
 import jakarta.validation.ConstraintViolationException;
 import jakarta.validation.Validator;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.amqp.rabbit.annotation.RabbitListener;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.kafka.annotation.KafkaListener;
+import org.springframework.kafka.support.KafkaHeaders;
+import org.springframework.messaging.handler.annotation.Header;
+import org.springframework.messaging.handler.annotation.Payload;
 import org.springframework.stereotype.Component;
 
+@Slf4j
 @Component
+@RequiredArgsConstructor
 public class NotificationConsumer {
-
-    private static final Logger log = LoggerFactory.getLogger(NotificationConsumer.class);
 
     private final NotificationService notificationService;
     private final Validator validator;
 
-    public NotificationConsumer(NotificationService notificationService, Validator validator) {
-        this.notificationService = notificationService;
-        this.validator = validator;
-    }
+    @KafkaListener(topics = "${app.kafka.topic.notification}")
+    public void recevoir(
+            @Payload NotificationEmailRequestedEvent event,
+            @Header(KafkaHeaders.RECEIVED_PARTITION) int partition,
+            @Header(KafkaHeaders.OFFSET) long offset) {
 
-    @RabbitListener(queues = RabbitConfig.QUEUE_EMAIL)
-    public void recevoir(NotificationEmailDto notification) {
-        log.info("Message reçu pour {} : {}", notification.destinataire(), notification.objet());
+        log.info("[Kafka] Message reçu : eventId={} leaveId={} partition={} offset={}",
+                event.eventId(), event.leaveId(), partition, offset);
 
-        var erreurs = validator.validate(notification);
-        if (!erreurs.isEmpty()) {
-            throw new ConstraintViolationException(erreurs);
+        // Conversion vers le DTO existant, qui porte les contraintes (@NotBlank, @Email)
+        NotificationEmailDto dto = new NotificationEmailDto(
+                event.email(), event.sujet(), event.contenu());
+
+        var violations = validator.validate(dto);
+        if (!violations.isEmpty()) {
+            throw new ConstraintViolationException(
+                    "Événement invalide eventId=" + event.eventId(), violations);
         }
-        notificationService.envoyerEmail(notification);
-        log.info("Email envoyé à {}", notification.destinataire());
+
+        notificationService.envoyerEmail(dto);
+        log.info("[Kafka] E-mail envoyé : eventId={} destinataire={}",
+                event.eventId(), event.email());
     }
 }

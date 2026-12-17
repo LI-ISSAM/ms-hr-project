@@ -3,8 +3,8 @@ package com.portfolio.leaveservice.service;
 import com.portfolio.leaveservice.client.EmployeeDto;
 import com.portfolio.leaveservice.client.ResilientEmployeeClient;
 import com.portfolio.leaveservice.dto.CreationResult;
+import com.portfolio.leaveservice.dto.EmailContent;
 import com.portfolio.leaveservice.dto.LeaveUpdateRequest;
-import com.portfolio.leaveservice.dto.NotificationEmailDto;
 import com.portfolio.leaveservice.entity.LeaveRequest;
 import com.portfolio.leaveservice.entity.LeaveStatus;
 import com.portfolio.leaveservice.entity.LeaveType;
@@ -59,7 +59,6 @@ public class LeaveService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Idempotency-Key header is required");
         }
 
-        // 1. Rejeu : même clé, on renvoie la demande déjà créée (aucun email, aucun appel distant)
         Optional<LeaveRequest> existing = repo.findByIdempotencyKey(idempotencyKey);
         if (existing.isPresent()) {
             return new CreationResult<>(existing.get(), false);
@@ -86,7 +85,7 @@ public class LeaveService {
             req.setStatus(LeaveStatus.PENDING);
             req.setIdempotencyKey(idempotencyKey);
             LeaveRequest s = repo.save(req);
-            publierNotification(creationEmail(s, employee));
+            publierNotification(s,creationEmail(s,employee));
             return s;
         });
         return new CreationResult<>(saved, true);
@@ -116,13 +115,13 @@ public class LeaveService {
             LeaveRequest saved = repo.save(req);
 
             String decision = (newStatus == LeaveStatus.APPROVED) ? "approuvée" : "refusée";
-            recipient.ifPresent(e -> publierNotification(decisionEmail(saved, e, decision)));
+            recipient.ifPresent(e -> publierNotification(saved,decisionEmail(saved,e,decision)));
             return saved;
         });
     }
 
-    private NotificationEmailDto creationEmail(LeaveRequest l, EmployeeDto e) {
-        return new NotificationEmailDto(
+    private EmailContent creationEmail(LeaveRequest l, EmployeeDto e) {
+        return new EmailContent(
                 e.email(),
                 "Demande de congé n° " + l.getId() + " enregistrée",
                 "Bonjour " + e.firstName() + ", votre demande de congé n° " + l.getId()
@@ -130,8 +129,8 @@ public class LeaveService {
                         + " a été enregistrée. Statut : " + l.getStatus() + ".");
     }
 
-    private NotificationEmailDto decisionEmail(LeaveRequest l, EmployeeDto e, String decision) {
-        return new NotificationEmailDto(
+    private EmailContent decisionEmail(LeaveRequest l, EmployeeDto e, String decision) {
+        return new EmailContent(
                 e.email(),
                 "Demande de congé n° " + l.getId() + " " + decision,
                 "Bonjour " + e.firstName() + ", votre demande de congé n° " + l.getId()
@@ -139,13 +138,19 @@ public class LeaveService {
     }
 
     // Publication RabbitMQ seulement si la transaction est validée
-    private void publierNotification(NotificationEmailDto email) {
+// Publication Kafka seulement si la transaction est validée
+    private void publierNotification(LeaveRequest leave, EmailContent mail) {
+        // valeurs copiées maintenant : le callback s'exécute après le commit
+        final Long leaveId = leave.getId();
+        final String correlationId = leave.getIdempotencyKey();
+
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
                 try {
-                    notificationPublisher.envoyer(email);
-                } catch (AmqpException ex) {
+                    notificationPublisher.envoyer(leaveId, correlationId,
+                            mail.to(), mail.subject(), mail.body());
+                } catch (RuntimeException ex) {
                     log.error("Demande enregistrée, mais publication de la notification en échec", ex);
                 }
             }
