@@ -21,13 +21,6 @@ import java.time.Instant;
 @Slf4j
 public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
-    // Service distant indisponible (retry épuisé, circuit ouvert, bulkhead plein)
-    @ExceptionHandler(RemoteServiceUnavailableException.class)
-    public ResponseEntity<Object> handleRemoteUnavailable(RemoteServiceUnavailableException ex,
-                                                          WebRequest request) {
-        return build(HttpStatus.SERVICE_UNAVAILABLE, null, ex.getMessage(), request);
-    }
-
     // Violation de contrainte unique (doublon, ou deux requêtes simultanées avec la même clé)
     @ExceptionHandler(DataIntegrityViolationException.class)
     public ResponseEntity<Object> handleConflict(DataIntegrityViolationException ex, WebRequest request) {

@@ -86,7 +86,6 @@ services:
     environment:
       <<: *app-env
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/leave_db
-      SPRING_APPLICATION_JSON: '{"spring.cloud.openfeign.client.config.employee-service.url":"http://employee-service:8080"}'
     depends_on:
       topics: { condition: service_completed_successfully }
       postgres: { condition: service_healthy }
