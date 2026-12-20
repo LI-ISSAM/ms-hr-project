@@ -1,5 +1,9 @@
 # HR Platform : Gestion des ressources humaines en microservices
 
+## V8.1 — Publication fiable et dédoublonnage
+
+Le [guide du TP V8.1](docs/outbox-v81.md) explique la migration du journal, les vérifications SQL et le rejeu d’une approbation après redémarrage de Notification.
+
 ## V8 — Saga des congés avec Kafka
 
 Le parcours actuel de création, les commandes de démarrage et les exemples HTTP figurent dans le [guide V8](docs/saga-conges.md). La [collection Postman](docs/Saga-conges.postman_collection.json) vérifie le solde avant et après compensation.

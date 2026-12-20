@@ -39,7 +39,7 @@ C’est une chorégraphie : chaque propriétaire réagit à un fait et valide 
 
 `contrat-event` définit le snapshot et les sept noms de topics en Java pur. Chaque message porte un `eventId`, une version, un instant UTC, le `correlationId` égal à la clé du POST et le `causationId` de l’événement précédent. La clé Kafka est l’identifiant du congé. Chaque topic possède trois partitions dans la démo.
 
-`saga-messaging` place les faits à envoyer dans `saga_outbox` avec la modification métier. Un relais les retire après acquittement Kafka. Une coupure du broker laisse donc un événement à reprendre. Une panne entre l’envoi et la suppression peut le livrer deux fois. Employee mémorise les événements traités dans `saga_inbox`, sérialise les réservations concurrentes du même employé et impose une réservation unique par congé. Leave verrouille la demande et vérifie sa phase avant de la faire avancer. La libération ne touche qu’une réservation active. L’envoi SMTP reste soumis aux doublons si Notification s’arrête après l’envoi et avant la validation de l’offset.
+La V8.1 conserve les publications dans `outbox_event` après l’acquittement Kafka. Chaque consommateur mémorise les messages traités dans `processed_event`. La [procédure V8.1](outbox-v81.md) permet de suivre une ligne en attente et de vérifier qu’un rejeu après redémarrage de Notification ne produit qu’un e-mail.
 
 ## Exécuter la collection Postman
 
