@@ -35,7 +35,16 @@ public class LeaveProjection {
         view.setEndDate(snapshot.endDate());
         view.setIdempotencyKey(event.correlationId());
         view.setType(LeaveType.valueOf(snapshot.type()));
+        if (snapshot.requestReason() != null) view.setReason(snapshot.requestReason());
         if (snapshot.email() != null) view.setEmployeeEmail(snapshot.email());
+        if (snapshot.employeeName() != null) {
+            view.setEmployeeName(snapshot.employeeName());
+            view.setEmployeePosition(snapshot.position());
+            view.setDepartmentName(snapshot.department());
+            view.setEmployeeStatus("OK");
+        } else if (view.getEmployeeName() == null) {
+            view.setEmployeeStatus(snapshot.email() == null ? "NOT_FOUND" : "UNAVAILABLE");
+        }
         switch (topic) {
             case Topics.VALIDATED -> {
                 view.setStatus(LeaveStatus.PENDING);

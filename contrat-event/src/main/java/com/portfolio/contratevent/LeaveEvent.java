@@ -7,9 +7,15 @@ import java.util.UUID;
 public record LeaveEvent(UUID eventId, int eventVersion, Instant occurredAt,
                          String correlationId, UUID causationId, Snapshot leave, String reason) {
     public record Snapshot(long id, long employeeId, LocalDate startDate, LocalDate endDate,
-                           String type, String email) {
-        public Snapshot withEmail(String address) {
-            return new Snapshot(id, employeeId, startDate, endDate, type, address);
+                           String type, String email, String requestReason, String employeeName,
+                           String position, String department) {
+        public Snapshot(long id, long employeeId, LocalDate startDate, LocalDate endDate, String type, String email) {
+            this(id, employeeId, startDate, endDate, type, email, null, null, null, null);
+        }
+
+        public Snapshot withEmployee(String address, String name, String job, String departmentName) {
+            return new Snapshot(id, employeeId, startDate, endDate, type, address, requestReason,
+                    name, job, departmentName);
         }
     }
 

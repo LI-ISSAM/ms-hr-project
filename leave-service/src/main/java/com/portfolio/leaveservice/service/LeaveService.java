@@ -101,7 +101,8 @@ public class LeaveService {
 
     private void publish(LeaveRequest row, String topic, String reason) {
         var snapshot = new LeaveEvent.Snapshot(row.getId(), row.getEmployeeId(), row.getStartDate(),
-                row.getEndDate(), row.getType().name(), row.getEmployeeEmail());
+                row.getEndDate(), row.getType().name(), row.getEmployeeEmail(), row.getReason(),
+                null, null, null);
         var event = LeaveEvent.create(row.getIdempotencyKey(), row.getLastEventId(), snapshot, reason);
         row.setLastEventId(event.eventId());
         outbox.enqueue(topic, event);

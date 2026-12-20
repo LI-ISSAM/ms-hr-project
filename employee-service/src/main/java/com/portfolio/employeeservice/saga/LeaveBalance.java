@@ -42,7 +42,12 @@ public class LeaveBalance {
         if (employee.isEmpty()) {
             outbox.enqueue(Topics.INVALID, event.next(event.leave(), "Employé inconnu"));
         } else {
-            outbox.enqueue(Topics.VALIDATED, event.next(event.leave().withEmail(employee.get().getEmail()), null));
+            var person = employee.get();
+            var department = person.getDepartment();
+            var enriched = event.leave().withEmployee(person.getEmail(),
+                    person.getFirstName() + " " + person.getLastName(), person.getPosition(),
+                    department == null ? null : department.getName());
+            outbox.enqueue(Topics.VALIDATED, event.next(enriched, null));
         }
     }
 
