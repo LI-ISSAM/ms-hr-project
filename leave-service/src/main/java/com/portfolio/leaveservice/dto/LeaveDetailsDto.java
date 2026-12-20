@@ -2,6 +2,7 @@ package com.portfolio.leaveservice.dto;
 
 import com.portfolio.leaveservice.entity.LeaveStatus;
 import com.portfolio.leaveservice.entity.LeaveType;
+import com.portfolio.leaveservice.entity.SagaPhase;
 import java.time.LocalDate;
 
 public record LeaveDetailsDto(
@@ -14,6 +15,8 @@ public record LeaveDetailsDto(
         long durationDays,
         String reason,
         EmployeeSummaryDto employee,
-        String employeeStatus
+        String employeeStatus,
+        SagaPhase sagaPhase,
+        String decisionReason
 ) {
 }

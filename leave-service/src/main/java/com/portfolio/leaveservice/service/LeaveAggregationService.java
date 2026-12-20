@@ -79,7 +79,7 @@ public class LeaveAggregationService {
                 ChronoUnit.DAYS.between(l.getStartDate(), l.getEndDate()) + 1,
                 l.getReason(),
                 lookup.employee(),
-                lookup.status());
+                lookup.status(), l.getSagaPhase(), l.getDecisionReason());
     }
 
     private record Lookup(EmployeeSummaryDto employee, String status) {
