@@ -91,6 +91,16 @@ services:
       topics: { condition: service_completed_successfully }
       postgres: { condition: service_healthy }
 
+  notification-db-init:
+    image: postgres:16
+    environment:
+      PGPASSWORD: demo
+    depends_on:
+      postgres: { condition: service_healthy }
+    entrypoint: ["psql", "-h", "postgres", "-U", "demo", "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-f", "/init.sql"]
+    volumes:
+      - ./docs/notification-db.sql:/init.sql:ro
+
   notification-service:
     image: eclipse-temurin:21-jre
     user: "1001"
@@ -100,10 +110,12 @@ services:
     ports: ["127.0.0.1:18084:8080"]
     environment:
       <<: *app-env
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/notification_db
       SPRING_MAIL_HOST: mailpit
       SPRING_MAIL_PORT: 1025
     depends_on:
       topics: { condition: service_completed_successfully }
+      notification-db-init: { condition: service_completed_successfully }
       mailpit: { condition: service_started }
 
 volumes:

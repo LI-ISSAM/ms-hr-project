@@ -37,7 +37,7 @@ pipeline {
                         echo "Attente de PostgreSQL..."; sleep 2
                     done
 
-                    for db in employee_test leave_test payroll_test; do
+                    for db in employee_test leave_test payroll_test notification_test; do
                         docker exec pg-test psql -U postgres -c "CREATE DATABASE $db" || true
                     done
                 '''
@@ -50,16 +50,17 @@ pipeline {
                 sh '''
                     set -e
                     PG=jdbc:postgresql://host.docker.internal:5434
+                    export EMPLOYEE_CONFIG_IMPORT=optional:file:/unused-tp81.properties
                     NOCLOUD="-Dspring.cloud.config.enabled=false -Dspring.cloud.discovery.enabled=false -Deureka.client.enabled=false"
 
                     # 1) Serveurs d'infrastructure (pas de base de données)
                     mvn -B -ntp clean verify -pl discovery-server,config-server -am
 
-                    # 2) Gateway et notification (sans base, sans config-server ni Eureka)
-                    mvn -B -ntp verify -pl api-gateway,notification-service -am $NOCLOUD
+                    # 2) Gateway (sans base, sans config-server ni Eureka)
+                    mvn -B -ntp verify -pl api-gateway -am $NOCLOUD
 
                     # 3) Services métier : une base de test par service
-                    for pair in employee-service:employee_test leave-service:leave_test payroll-service:payroll_test; do
+                    for pair in employee-service:employee_test leave-service:leave_test payroll-service:payroll_test notification-service:notification_test; do
                         module=${pair%%:*}
                         db=${pair##*:}
                         echo "=== Tests $module sur $db ==="
