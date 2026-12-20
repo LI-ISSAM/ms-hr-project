@@ -1,5 +1,13 @@
 # HR Platform : Gestion des ressources humaines en microservices
 
+## V8 — Saga des congés avec Kafka
+
+Le parcours actuel de création, les commandes de démarrage et les exemples HTTP figurent dans le [guide V8](docs/saga-conges.md). La [collection Postman](docs/Saga-conges.postman_collection.json) vérifie le solde avant et après compensation.
+
+## Documentation historique V6
+
+Les sections suivantes décrivent la version antérieure. Pour tester les congés sur la branche actuelle, utiliser le parcours V8 ci-dessus.
+
 Application de gestion des ressources humaines construite avec une **architecture microservices** (Spring Boot et Spring Cloud). Elle couvre trois domaines métier : les **employés**, les **congés** et la **paie**.
 
 Chaque service métier est indépendant et possède sa propre base PostgreSQL (*Database per Service*). L'application met en œuvre :

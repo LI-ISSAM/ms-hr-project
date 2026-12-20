@@ -32,4 +32,16 @@ public class LeaveRequest {
     private LeaveStatus status;
 
     private String reason;
+
+    // Null for requests created before the saga was introduced.
+    @com.fasterxml.jackson.annotation.JsonProperty(access = com.fasterxml.jackson.annotation.JsonProperty.Access.READ_ONLY)
+    @Enumerated(EnumType.STRING)
+    private SagaPhase sagaPhase;
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private String employeeEmail;
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private java.util.UUID lastEventId;
+    @com.fasterxml.jackson.annotation.JsonProperty(access = com.fasterxml.jackson.annotation.JsonProperty.Access.READ_ONLY)
+    private String decisionReason;
 }

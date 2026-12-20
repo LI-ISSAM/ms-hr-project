@@ -19,6 +19,8 @@
     <description>HR project parent</description>
 
     <modules>
+        <module>contrat-event</module>
+        <module>saga-messaging</module>
         <module>config-server</module>
         <module>discovery-server</module>
         <module>employee-service</module>

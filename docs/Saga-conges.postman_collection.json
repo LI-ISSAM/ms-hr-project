@@ -1,0 +1,610 @@
+{
+  "info": {
+    "name": "RH · Saga des congés",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "employee",
+      "value": "http://localhost:18081"
+    },
+    {
+      "key": "leave",
+      "value": "http://localhost:18082"
+    },
+    {
+      "key": "mailpit",
+      "value": "http://localhost:18025"
+    }
+  ],
+  "item": [
+    {
+      "name": "01 Créer un employé de démonstration",
+      "request": {
+        "method": "POST",
+        "url": "{{employee}}/api/employees",
+        "header": [
+          {
+            "key": "Idempotency-Key",
+            "value": "{{key}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"firstName\":\"Sara\",\"lastName\":\"Démo\",\"email\":\"sara.{{key}}@example.org\",\"baseSalary\":12000}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.collectionVariables.set('key', pm.variables.replaceIn('{{$guid}}'));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 201', () => pm.response.to.have.status(201));",
+              "pm.collectionVariables.set('employeeId', pm.response.json().id);",
+              "pm.collectionVariables.set('mailAddress', pm.response.json().email);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 Solde initial",
+      "request": {
+        "method": "GET",
+        "url": "{{employee}}/api/employees/{{employeeId}}/leave-balance?year=2027",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('remainingDays = 25', () => pm.expect(pm.response.json().remainingDays).to.eql(25));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 Soumettre deux jours",
+      "request": {
+        "method": "POST",
+        "url": "{{leave}}/api/leaves",
+        "header": [
+          {
+            "key": "Idempotency-Key",
+            "value": "{{key}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"employeeId\":{{employeeId}},\"type\":\"ANNUAL\",\"startDate\":\"2027-03-01\",\"endDate\":\"2027-03-02\",\"reason\":\"Démo saga\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.collectionVariables.set('key', pm.variables.replaceIn('{{$guid}}'));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 202', () => pm.response.to.have.status(202));",
+              "pm.test('sagaPhase = VALIDATING', () => pm.expect(pm.response.json().sagaPhase).to.eql(\"VALIDATING\"));",
+              "pm.collectionVariables.set('leaveId', pm.response.json().id);",
+              "pm.test('Location vers le congé', () => pm.expect(pm.response.headers.get('Location')).to.eql('leaves/' + pm.response.json().id));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "04 Rejouer la même création",
+      "request": {
+        "method": "POST",
+        "url": "{{leave}}/api/leaves",
+        "header": [
+          {
+            "key": "Idempotency-Key",
+            "value": "{{key}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"employeeId\":{{employeeId}},\"type\":\"ANNUAL\",\"startDate\":\"2027-03-01\",\"endDate\":\"2027-03-02\",\"reason\":\"Démo saga\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Même demande', () => pm.expect(String(pm.response.json().id)).to.eql(String(pm.collectionVariables.get('leaveId'))));",
+              "pm.test('Rejeu HTTP', () => pm.expect(pm.response.headers.get('Idempotent-Replayed')).to.eql('true'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "05 Attendre la réservation",
+      "request": {
+        "method": "GET",
+        "url": "{{leave}}/api/leaves/{{leaveId}}",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const count = Number(pm.collectionVariables.get('poll') || 0);",
+              "if (pm.response.code === 200 && pm.response.json().sagaPhase !== \"READY_FOR_DECISION\" && count < 40) {",
+              "    pm.collectionVariables.set('poll', count + 1);",
+              "    pm.execution.setNextRequest(pm.info.requestName);",
+              "} else {",
+              "    pm.collectionVariables.unset('poll');",
+              "    pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "    pm.test('sagaPhase = READY_FOR_DECISION', () => pm.expect(pm.response.json().sagaPhase).to.eql(\"READY_FOR_DECISION\"));",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "06 Vérifier le débit",
+      "request": {
+        "method": "GET",
+        "url": "{{employee}}/api/employees/{{employeeId}}/leave-balance?year=2027",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('remainingDays = 23', () => pm.expect(pm.response.json().remainingDays).to.eql(23));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "07 Refuser après réservation",
+      "request": {
+        "method": "PUT",
+        "url": "{{leave}}/api/leaves/{{leaveId}}/reject",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('status = REJECTED', () => pm.expect(pm.response.json().status).to.eql(\"REJECTED\"));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "08 Attendre la compensation",
+      "request": {
+        "method": "GET",
+        "url": "{{employee}}/api/employees/{{employeeId}}/leave-balance?year=2027",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const count = Number(pm.collectionVariables.get('poll') || 0);",
+              "if (pm.response.code === 200 && pm.response.json().remainingDays !== 25 && count < 40) {",
+              "    pm.collectionVariables.set('poll', count + 1);",
+              "    pm.execution.setNextRequest(pm.info.requestName);",
+              "} else {",
+              "    pm.collectionVariables.unset('poll');",
+              "    pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "    pm.test('remainingDays = 25', () => pm.expect(pm.response.json().remainingDays).to.eql(25));",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "09 Refuser à nouveau",
+      "request": {
+        "method": "PUT",
+        "url": "{{leave}}/api/leaves/{{leaveId}}/reject",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 409', () => pm.response.to.have.status(409));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "10 Soumettre pour approbation",
+      "request": {
+        "method": "POST",
+        "url": "{{leave}}/api/leaves",
+        "header": [
+          {
+            "key": "Idempotency-Key",
+            "value": "{{key}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"employeeId\":{{employeeId}},\"type\":\"ANNUAL\",\"startDate\":\"2027-03-01\",\"endDate\":\"2027-03-02\",\"reason\":\"Démo saga\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.collectionVariables.set('key', pm.variables.replaceIn('{{$guid}}'));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 202', () => pm.response.to.have.status(202));",
+              "pm.test('sagaPhase = VALIDATING', () => pm.expect(pm.response.json().sagaPhase).to.eql(\"VALIDATING\"));",
+              "pm.collectionVariables.set('leaveId', pm.response.json().id);",
+              "pm.test('Location vers le congé', () => pm.expect(pm.response.headers.get('Location')).to.eql('leaves/' + pm.response.json().id));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "11 Attendre la décision possible",
+      "request": {
+        "method": "GET",
+        "url": "{{leave}}/api/leaves/{{leaveId}}",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const count = Number(pm.collectionVariables.get('poll') || 0);",
+              "if (pm.response.code === 200 && pm.response.json().sagaPhase !== \"READY_FOR_DECISION\" && count < 40) {",
+              "    pm.collectionVariables.set('poll', count + 1);",
+              "    pm.execution.setNextRequest(pm.info.requestName);",
+              "} else {",
+              "    pm.collectionVariables.unset('poll');",
+              "    pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "    pm.test('sagaPhase = READY_FOR_DECISION', () => pm.expect(pm.response.json().sagaPhase).to.eql(\"READY_FOR_DECISION\"));",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "12 Approuver",
+      "request": {
+        "method": "PUT",
+        "url": "{{leave}}/api/leaves/{{leaveId}}/approve",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('status = APPROVED', () => pm.expect(pm.response.json().status).to.eql(\"APPROVED\"));",
+              "pm.collectionVariables.set('approvedId', pm.response.json().id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "13 Solde après approbation",
+      "request": {
+        "method": "GET",
+        "url": "{{employee}}/api/employees/{{employeeId}}/leave-balance?year=2027",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('remainingDays = 23', () => pm.expect(pm.response.json().remainingDays).to.eql(23));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "14 Dépasser le solde",
+      "request": {
+        "method": "POST",
+        "url": "{{leave}}/api/leaves",
+        "header": [
+          {
+            "key": "Idempotency-Key",
+            "value": "{{key}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"employeeId\":{{employeeId}},\"type\":\"ANNUAL\",\"startDate\":\"2027-03-01\",\"endDate\":\"2027-03-31\",\"reason\":\"Démo saga\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.collectionVariables.set('key', pm.variables.replaceIn('{{$guid}}'));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 202', () => pm.response.to.have.status(202));",
+              "pm.test('sagaPhase = VALIDATING', () => pm.expect(pm.response.json().sagaPhase).to.eql(\"VALIDATING\"));",
+              "pm.collectionVariables.set('leaveId', pm.response.json().id);",
+              "pm.test('Location vers le congé', () => pm.expect(pm.response.headers.get('Location')).to.eql('leaves/' + pm.response.json().id));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "15 Attendre le refus du solde",
+      "request": {
+        "method": "GET",
+        "url": "{{leave}}/api/leaves/{{leaveId}}",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const count = Number(pm.collectionVariables.get('poll') || 0);",
+              "if (pm.response.code === 200 && pm.response.json().decisionReason !== \"Solde annuel insuffisant\" && count < 40) {",
+              "    pm.collectionVariables.set('poll', count + 1);",
+              "    pm.execution.setNextRequest(pm.info.requestName);",
+              "} else {",
+              "    pm.collectionVariables.unset('poll');",
+              "    pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "    pm.test('decisionReason = Solde annuel insuffisant', () => pm.expect(pm.response.json().decisionReason).to.eql(\"Solde annuel insuffisant\"));",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "16 Soumettre pour un employé absent",
+      "request": {
+        "method": "POST",
+        "url": "{{leave}}/api/leaves",
+        "header": [
+          {
+            "key": "Idempotency-Key",
+            "value": "{{key}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"employeeId\":-1,\"type\":\"ANNUAL\",\"startDate\":\"2027-03-01\",\"endDate\":\"2027-03-02\",\"reason\":\"Démo saga\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.collectionVariables.set('key', pm.variables.replaceIn('{{$guid}}'));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 202', () => pm.response.to.have.status(202));",
+              "pm.test('sagaPhase = VALIDATING', () => pm.expect(pm.response.json().sagaPhase).to.eql(\"VALIDATING\"));",
+              "pm.collectionVariables.set('leaveId', pm.response.json().id);",
+              "pm.test('Location vers le congé', () => pm.expect(pm.response.headers.get('Location')).to.eql('leaves/' + pm.response.json().id));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "17 Attendre le refus employé",
+      "request": {
+        "method": "GET",
+        "url": "{{leave}}/api/leaves/{{leaveId}}",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const count = Number(pm.collectionVariables.get('poll') || 0);",
+              "if (pm.response.code === 200 && pm.response.json().decisionReason !== \"Employé inconnu\" && count < 40) {",
+              "    pm.collectionVariables.set('poll', count + 1);",
+              "    pm.execution.setNextRequest(pm.info.requestName);",
+              "} else {",
+              "    pm.collectionVariables.unset('poll');",
+              "    pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "    pm.test('decisionReason = Employé inconnu', () => pm.expect(pm.response.json().decisionReason).to.eql(\"Employé inconnu\"));",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "18 Vérifier le solde final",
+      "request": {
+        "method": "GET",
+        "url": "{{employee}}/api/employees/{{employeeId}}/leave-balance?year=2027",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('remainingDays = 23', () => pm.expect(pm.response.json().remainingDays).to.eql(23));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "19 Vérifier le courriel dans Mailpit",
+      "request": {
+        "method": "GET",
+        "url": "{{mailpit}}/api/v1/search?query=to:{{mailAddress}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const mailbox = pm.response.json();",
+              "const count = Number(pm.collectionVariables.get('poll') || 0);",
+              "if (mailbox.messages_count === 0 && count < 40) {",
+              "    pm.collectionVariables.set('poll', count + 1);",
+              "    pm.execution.setNextRequest(pm.info.requestName);",
+              "} else {",
+              "    pm.collectionVariables.unset('poll');",
+              "    pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "    pm.test('Un courriel pour la demande approuvée', () => {",
+              "        pm.expect(mailbox.messages_count).to.eql(1);",
+              "        pm.expect(mailbox.messages[0].Subject).to.eql('Congé approuvé n° ' + pm.collectionVariables.get('approvedId'));",
+              "    });",
+              "}"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

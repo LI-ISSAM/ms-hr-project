@@ -5,6 +5,8 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.cloud.client.discovery.EnableDiscoveryClient;
 import org.springframework.cloud.openfeign.EnableFeignClients;
 
+@org.springframework.scheduling.annotation.EnableScheduling
+@org.springframework.context.annotation.Import(com.portfolio.sagamessaging.SagaOutbox.class)
 @SpringBootApplication
 @EnableDiscoveryClient
 @EnableFeignClients

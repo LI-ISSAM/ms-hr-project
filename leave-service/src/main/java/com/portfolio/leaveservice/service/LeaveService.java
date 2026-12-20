@@ -1,26 +1,25 @@
 package com.portfolio.leaveservice.service;
 
-import com.portfolio.leaveservice.client.EmployeeDto;
-import com.portfolio.leaveservice.client.ResilientEmployeeClient;
 import com.portfolio.leaveservice.dto.CreationResult;
-import com.portfolio.leaveservice.dto.EmailContent;
 import com.portfolio.leaveservice.dto.LeaveUpdateRequest;
 import com.portfolio.leaveservice.entity.LeaveRequest;
 import com.portfolio.leaveservice.entity.LeaveStatus;
 import com.portfolio.leaveservice.entity.LeaveType;
-import com.portfolio.leaveservice.messaging.NotificationPublisher;
 import com.portfolio.leaveservice.repository.LeaveRequestRepository;
 import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.amqp.AmqpException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
+import com.portfolio.contratevent.LeaveEvent;
+import com.portfolio.contratevent.Topics;
+import com.portfolio.sagamessaging.SagaOutbox;
+import com.portfolio.leaveservice.entity.SagaPhase;
+import org.springframework.kafka.annotation.KafkaListener;
+import org.springframework.dao.DataIntegrityViolationException;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.temporal.ChronoUnit;
@@ -33,8 +32,7 @@ import java.util.Optional;
 public class LeaveService {
 
     private final LeaveRequestRepository repo;
-    private final ResilientEmployeeClient employeeClient;
-    private final NotificationPublisher notificationPublisher;
+    private final SagaOutbox outbox;
     private final TransactionTemplate tx;
 
     public List<LeaveRequest> findAll() {
@@ -74,90 +72,76 @@ public class LeaveService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "endDate must be >= startDate");
         }
 
-        // 3. Appel distant protégé (retry + circuit breaker), HORS transaction
-        EmployeeDto employee = employeeClient.findById(req.getEmployeeId())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
-                        "Employee not found: " + req.getEmployeeId()));
-
-        // 4. Transaction courte : enregistrement, puis publication après commit
-        LeaveRequest saved = tx.execute(status -> {
-            req.setId(null);
-            req.setStatus(LeaveStatus.PENDING);
-            req.setIdempotencyKey(idempotencyKey);
-            LeaveRequest s = repo.save(req);
-            publierNotification(s,creationEmail(s,employee));
-            return s;
-        });
-        return new CreationResult<>(saved, true);
-    }
-
-    public LeaveRequest changeStatus(Long id, LeaveStatus newStatus) {
-        LeaveRequest current = findById(id);
-        if (current.getStatus() != LeaveStatus.PENDING) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Request already processed");
-        }
-
-        // Meilleur effort, hors transaction : si Employee est indisponible, la décision est quand même prise
-        Optional<EmployeeDto> employee = Optional.empty();
         try {
-            employee = employeeClient.findById(current.getEmployeeId());
-        } catch (RuntimeException e) {
-            log.warn("Notification skipped for leave {}: {}", id, e.getMessage());
+            return tx.execute(status -> {
+                req.setId(null);
+                req.setStatus(LeaveStatus.PENDING);
+                req.setSagaPhase(SagaPhase.VALIDATING);
+                req.setIdempotencyKey(idempotencyKey);
+                repo.saveAndFlush(req);
+                publish(req, Topics.REQUESTED, null);
+                return new CreationResult<>(req, true);
+            });
+        } catch (DataIntegrityViolationException ex) {
+            // A concurrent POST may have committed the same key.
+            return repo.findByIdempotencyKey(idempotencyKey)
+                    .map(row -> new CreationResult<>(row, false)).orElseThrow(() -> ex);
         }
-        final Optional<EmployeeDto> recipient = employee;
-
-        return tx.execute(status -> {
-            LeaveRequest req = findById(id);
-            if (req.getStatus() != LeaveStatus.PENDING) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT, "Request already processed");
-            }
-            req.setStatus(newStatus);
-            LeaveRequest saved = repo.save(req);
-
-            String decision = (newStatus == LeaveStatus.APPROVED) ? "approuvée" : "refusée";
-            recipient.ifPresent(e -> publierNotification(saved,decisionEmail(saved,e,decision)));
-            return saved;
-        });
     }
 
-    private EmailContent creationEmail(LeaveRequest l, EmployeeDto e) {
-        return new EmailContent(
-                e.email(),
-                "Demande de congé n° " + l.getId() + " enregistrée",
-                "Bonjour " + e.firstName() + ", votre demande de congé n° " + l.getId()
-                        + " (" + l.getType() + ") du " + l.getStartDate() + " au " + l.getEndDate()
-                        + " a été enregistrée. Statut : " + l.getStatus() + ".");
+    private LeaveRequest locked(Long id) {
+        return repo.lockById(id).orElseThrow(() ->
+                new ResponseStatusException(HttpStatus.NOT_FOUND, "Leave request not found: " + id));
     }
 
-    private EmailContent decisionEmail(LeaveRequest l, EmployeeDto e, String decision) {
-        return new EmailContent(
-                e.email(),
-                "Demande de congé n° " + l.getId() + " " + decision,
-                "Bonjour " + e.firstName() + ", votre demande de congé n° " + l.getId()
-                        + " a été " + decision + ".");
+    private void publish(LeaveRequest row, String topic, String reason) {
+        var snapshot = new LeaveEvent.Snapshot(row.getId(), row.getEmployeeId(), row.getStartDate(),
+                row.getEndDate(), row.getType().name(), row.getEmployeeEmail());
+        var event = LeaveEvent.create(row.getIdempotencyKey(), row.getLastEventId(), snapshot, reason);
+        row.setLastEventId(event.eventId());
+        outbox.enqueue(topic, event);
     }
 
-    // Publication RabbitMQ seulement si la transaction est validée
-// Publication Kafka seulement si la transaction est validée
-    private void publierNotification(LeaveRequest leave, EmailContent mail) {
-        // valeurs copiées maintenant : le callback s'exécute après le commit
-        final Long leaveId = leave.getId();
-        final String correlationId = leave.getIdempotencyKey();
-
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                try {
-                    notificationPublisher.envoyer(leaveId, correlationId,
-                            mail.to(), mail.subject(), mail.body());
-                } catch (RuntimeException ex) {
-                    log.error("Demande enregistrée, mais publication de la notification en échec", ex);
-                }
-            }
-        });
+    @KafkaListener(topics = Topics.RESERVED, groupId = "leave-decisions-v8")
+    @Transactional
+    public void ready(LeaveEvent event) {
+        LeaveRequest row = locked(event.leave().id());
+        if (row.getSagaPhase() != SagaPhase.VALIDATING) return;
+        row.setEmployeeEmail(event.leave().email());
+        row.setLastEventId(event.eventId());
+        row.setSagaPhase(SagaPhase.READY_FOR_DECISION);
     }
 
+    @KafkaListener(topics = {Topics.INVALID, Topics.INSUFFICIENT}, groupId = "leave-decisions-v8")
+    @Transactional
+    public void refused(LeaveEvent event) {
+        LeaveRequest row = locked(event.leave().id());
+        if (row.getSagaPhase() != SagaPhase.VALIDATING) return;
+        row.setLastEventId(event.eventId());
+        row.setEmployeeEmail(event.leave().email());
+        finish(row, LeaveStatus.REJECTED, event.reason());
+    }
 
+    @Transactional
+    public LeaveRequest changeStatus(Long id, LeaveStatus decision) {
+        LeaveRequest row = locked(id);
+        if (row.getStatus() != LeaveStatus.PENDING || row.getSagaPhase() == SagaPhase.VALIDATING) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Request is not ready for a decision");
+        }
+        if (row.getSagaPhase() == null) {
+            row.setStatus(decision);
+            return row;
+        }
+        finish(row, decision, decision == LeaveStatus.REJECTED ? "Refus du responsable" : null);
+        return row;
+    }
+
+    private void finish(LeaveRequest row, LeaveStatus decision, String reason) {
+        row.setStatus(decision);
+        row.setDecisionReason(reason);
+        row.setSagaPhase(SagaPhase.COMPLETED);
+        publish(row, decision == LeaveStatus.APPROVED ? Topics.APPROVED : Topics.REJECTED, reason);
+    }
 
     public long countUnpaidDays(Long employeeId , int month, int year){
         if(month < 1 || month > 12){
@@ -181,11 +165,11 @@ public class LeaveService {
 
     @Transactional
     public LeaveRequest update(Long id, LeaveUpdateRequest req) {
-        LeaveRequest leave = findById(id);                                   // 404 si inconnu
+        LeaveRequest leave = locked(id);                                   // 404 si inconnu
 
-        if (leave.getStatus() != LeaveStatus.PENDING) {
+        if (leave.getSagaPhase() != null || leave.getStatus() != LeaveStatus.PENDING) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "Only a pending request can be modified");
+                    "Only a legacy pending request can be edited; reject and submit a new request");
         }
         if (req.startDate() == null || req.endDate() == null || req.type() == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
@@ -204,10 +188,10 @@ public class LeaveService {
 
     @Transactional
     public void delete(Long id) {
-        LeaveRequest leave = findById(id);                                   // 404 si inconnu
-        if (leave.getStatus() != LeaveStatus.PENDING) {
+        LeaveRequest leave = locked(id);                                   // 404 si inconnu
+        if (leave.getSagaPhase() != null || leave.getStatus() != LeaveStatus.PENDING) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "Only a pending request can be cancelled");
+                    "Use the reject endpoint for a saga request");
         }
         repo.delete(leave);
     }

@@ -58,7 +58,8 @@ public class LeaveController {
     public ResponseEntity<LeaveRequest> create(@RequestHeader("Idempotency-Key") String idempotencyKey,
                                                @RequestBody LeaveRequest req) {
         CreationResult<LeaveRequest> result = service.create(req, idempotencyKey);
-        return ResponseEntity.status(result.created() ? HttpStatus.CREATED : HttpStatus.OK)
+        return ResponseEntity.status(result.created() ? HttpStatus.ACCEPTED : HttpStatus.OK)
+                .header("Location", "leaves/" + result.value().getId())
                 .header("Idempotent-Replayed", String.valueOf(!result.created()))
                 .body(result.value());
     }

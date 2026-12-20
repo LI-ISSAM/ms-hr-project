@@ -1,0 +1,111 @@
+name: hr-saga-demo
+x-app-env: &app-env
+  SPRING_CLOUD_CONFIG_ENABLED: "false"
+  SPRING_CLOUD_DISCOVERY_ENABLED: "false"
+  EUREKA_CLIENT_ENABLED: "false"
+  SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+  SPRING_DATASOURCE_USERNAME: demo
+  SPRING_DATASOURCE_PASSWORD: demo
+  SPRING_JPA_HIBERNATE_DDL_AUTO: update
+  JAVA_TOOL_OPTIONS: "-Xmx256m -XX:ActiveProcessorCount=2"
+
+services:
+  kafka:
+    image: apache/kafka:4.0.1
+    environment:
+      KAFKA_HEAP_OPTS: "-Xms128m -Xmx384m"
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD", "bash", "-c", "echo > /dev/tcp/localhost/9092"]
+      interval: 8s
+      timeout: 8s
+      retries: 20
+
+  topics:
+    image: apache/kafka:4.0.1
+    depends_on:
+      kafka: { condition: service_healthy }
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        for topic in leave.requested leave.employee.validated leave.employee.refused leave.balance.reserved leave.balance.refused leave.approved leave.rejected; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --partitions 3 --replication-factor 1 --topic "$$topic"
+        done
+
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: demo
+      POSTGRES_PASSWORD: demo
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+      - ./docs/saga-databases.sql:/docker-entrypoint-initdb.d/01-saga.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "localhost", "-U", "demo"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  mailpit:
+    image: axllent/mailpit
+    ports: ["127.0.0.1:18025:8025"]
+
+  employee-service:
+    image: eclipse-temurin:21-jre
+    user: "1001"
+    volumes:
+      - ./employee-service/target/employee-service-0.0.1-SNAPSHOT.jar:/app/service.jar:ro
+    entrypoint: ["java", "-jar", "/app/service.jar"]
+    ports: ["127.0.0.1:18081:8080"]
+    environment:
+      <<: *app-env
+      EMPLOYEE_CONFIG_IMPORT: "optional:file:/etc/hr-demo.properties"
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/employee_db
+    depends_on:
+      topics: { condition: service_completed_successfully }
+      postgres: { condition: service_healthy }
+
+  leave-service:
+    image: eclipse-temurin:21-jre
+    user: "1001"
+    volumes:
+      - ./leave-service/target/leave-service-0.0.1-SNAPSHOT.jar:/app/service.jar:ro
+    entrypoint: ["java", "-jar", "/app/service.jar"]
+    ports: ["127.0.0.1:18082:8080"]
+    environment:
+      <<: *app-env
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/leave_db
+      SPRING_APPLICATION_JSON: '{"spring.cloud.openfeign.client.config.employee-service.url":"http://employee-service:8080"}'
+    depends_on:
+      topics: { condition: service_completed_successfully }
+      postgres: { condition: service_healthy }
+
+  notification-service:
+    image: eclipse-temurin:21-jre
+    user: "1001"
+    volumes:
+      - ./notification-service/target/notification-service-0.0.1-SNAPSHOT.jar:/app/service.jar:ro
+    entrypoint: ["java", "-jar", "/app/service.jar"]
+    ports: ["127.0.0.1:18084:8080"]
+    environment:
+      <<: *app-env
+      SPRING_MAIL_HOST: mailpit
+      SPRING_MAIL_PORT: 1025
+    depends_on:
+      topics: { condition: service_completed_successfully }
+      mailpit: { condition: service_started }
+
+volumes:
+  pg-data:
+  kafka-data:
