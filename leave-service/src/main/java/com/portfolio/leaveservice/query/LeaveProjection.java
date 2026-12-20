@@ -29,6 +29,27 @@ public class LeaveProjection {
         // Serialize competing topics even when replay creates the first row for this id.
         db.queryForList("select pg_advisory_xact_lock(?)", snapshot.id());
         var view = views.findById(snapshot.id()).orElseGet(LeaveView::new);
+        if (view.getId() != null && !event.correlationId().equals(view.getIdempotencyKey())) return;
+
+        // Topics can arrive out of order. A late snapshot may fill missing profile data only.
+        if (view.getEmployeeName() == null && snapshot.employeeName() != null) {
+            view.setEmployeeName(snapshot.employeeName());
+            view.setEmployeePosition(snapshot.position());
+            view.setDepartmentName(snapshot.department());
+            view.setEmployeeEmail(snapshot.email());
+            view.setEmployeeStatus("OK");
+        }
+        int rank = switch (topic) {
+            case Topics.VALIDATED -> 1;
+            case Topics.RESERVED -> 2;
+            case Topics.INVALID, Topics.INSUFFICIENT, Topics.REJECTED, Topics.APPROVED -> 3;
+            default -> throw new IllegalArgumentException("Unexpected topic " + topic);
+        };
+        if (view.getProgress() >= rank) {
+            if (Topics.INVALID.equals(topic) && view.getEmployeeName() == null) view.setEmployeeStatus("NOT_FOUND");
+            return;
+        }
+
         view.setId(snapshot.id());
         view.setEmployeeId(snapshot.employeeId());
         view.setStartDate(snapshot.startDate());
@@ -37,34 +58,18 @@ public class LeaveProjection {
         view.setType(LeaveType.valueOf(snapshot.type()));
         if (snapshot.requestReason() != null) view.setReason(snapshot.requestReason());
         if (snapshot.email() != null) view.setEmployeeEmail(snapshot.email());
-        if (snapshot.employeeName() != null) {
-            view.setEmployeeName(snapshot.employeeName());
-            view.setEmployeePosition(snapshot.position());
-            view.setDepartmentName(snapshot.department());
-            view.setEmployeeStatus("OK");
-        } else if (view.getEmployeeName() == null) {
+        if (view.getEmployeeName() == null) {
             view.setEmployeeStatus(snapshot.email() == null ? "NOT_FOUND" : "UNAVAILABLE");
         }
-        switch (topic) {
-            case Topics.VALIDATED -> {
-                view.setStatus(LeaveStatus.PENDING);
-                view.setSagaPhase(SagaPhase.VALIDATING);
-                view.setProgress(1);
-            }
-            case Topics.RESERVED -> {
-                view.setStatus(LeaveStatus.PENDING);
-                view.setSagaPhase(SagaPhase.READY_FOR_DECISION);
-                view.setProgress(2);
-            }
-            case Topics.INVALID, Topics.INSUFFICIENT, Topics.REJECTED, Topics.APPROVED -> {
-                view.setStatus(Topics.APPROVED.equals(topic) ? LeaveStatus.APPROVED : LeaveStatus.REJECTED);
-                view.setSagaPhase(SagaPhase.COMPLETED);
-                view.setDecisionReason(event.reason());
-                view.setProgress(3);
-            }
-            default -> throw new IllegalArgumentException("Unexpected topic " + topic);
+        view.setProgress(rank);
+        if (rank == 3) {
+            view.setStatus(Topics.APPROVED.equals(topic) ? LeaveStatus.APPROVED : LeaveStatus.REJECTED);
+            view.setSagaPhase(SagaPhase.COMPLETED);
+            view.setDecisionReason(event.reason());
+        } else {
+            view.setStatus(LeaveStatus.PENDING);
+            view.setSagaPhase(Topics.RESERVED.equals(topic) ? SagaPhase.READY_FOR_DECISION : SagaPhase.VALIDATING);
         }
-        if (Topics.INVALID.equals(topic)) view.setEmployeeStatus("NOT_FOUND");
         views.save(view);
     }
 }

@@ -35,7 +35,7 @@
         ],
         "body": {
           "mode": "raw",
-          "raw": "{\"firstName\":\"Sara\",\"lastName\":\"Démo\",\"email\":\"sara.{{key}}@example.org\",\"baseSalary\":12000}",
+          "raw": "{\"firstName\":\"Sara\",\"lastName\":\"Démo\",\"email\":\"sara.{{key}}@example.org\",\"position\":\"Développeuse\",\"baseSalary\":12000}",
           "options": {
             "raw": {
               "language": "json"
@@ -601,6 +601,84 @@
               "        pm.expect(mailbox.messages[0].Subject).to.eql('Congé approuvé n° ' + pm.collectionVariables.get('approvedId'));",
               "    });",
               "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "20 CQRS • Détail local du congé approuvé",
+      "request": {
+        "method": "GET",
+        "url": "{{leave}}/api/leaves/{{approvedId}}/details",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const detail = pm.response.json();",
+              "const count = Number(pm.collectionVariables.get('poll') || 0);",
+              "if (pm.response.code === 200 && detail.status !== 'APPROVED' && count < 40) {",
+              "    pm.collectionVariables.set('poll', count + 1);",
+              "    pm.execution.setNextRequest(pm.info.requestName);",
+              "} else {",
+              "    pm.collectionVariables.unset('poll');",
+              "    pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "    pm.test('Décision projetée', () => pm.expect(detail.status).to.eql('APPROVED'));",
+              "    pm.test('Profil local', () => {",
+              "        pm.expect(detail.employeeStatus).to.eql('OK');",
+              "        pm.expect(detail.employee.fullName).to.eql('Sara Démo');",
+              "        pm.expect(detail.employee.email).to.eql(pm.collectionVariables.get('mailAddress'));",
+              "        pm.expect(detail.employee.position).to.eql('Développeuse');",
+              "        pm.expect(detail.durationDays).to.eql(2);",
+              "    });",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "21 CQRS • Vérifier la liste filtrée",
+      "request": {
+        "method": "GET",
+        "url": "{{leave}}/api/leaves/details?status=APPROVED",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('La liste contient le congé approuvé', () => {",
+              "    const rows = pm.response.json();",
+              "    pm.expect(rows.every(row => row.status === 'APPROVED')).to.eql(true);",
+              "    pm.expect(rows.some(row => String(row.id) === String(pm.collectionVariables.get('approvedId')))).to.eql(true);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "22 CQRS • Détail absent",
+      "request": {
+        "method": "GET",
+        "url": "{{leave}}/api/leaves/-1/details",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Vue inconnue', () => pm.response.to.have.status(404));"
             ]
           }
         }

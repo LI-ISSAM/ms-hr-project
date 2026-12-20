@@ -1,5 +1,9 @@
 # HR Platform : Gestion des ressources humaines en microservices
 
+## V8.2 — CQRS pour les congés
+
+Le [guide CQRS](docs/cqrs-v82.md) décrit les deux modèles et la démonstration Postman avec Employee arrêté.
+
 ## V8.1 — Publication fiable et dédoublonnage
 
 Le [guide du TP V8.1](docs/outbox-v81.md) explique la migration du journal, les vérifications SQL et le rejeu d’une approbation après redémarrage de Notification.
