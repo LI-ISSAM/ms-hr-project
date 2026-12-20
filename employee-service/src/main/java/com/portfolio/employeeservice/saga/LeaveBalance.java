@@ -4,6 +4,7 @@ import com.portfolio.contratevent.LeaveEvent;
 import com.portfolio.contratevent.Topics;
 import com.portfolio.employeeservice.repository.EmployeeRepository;
 import com.portfolio.sagamessaging.SagaOutbox;
+import com.portfolio.sagamessaging.journal.ProcessedEvents;
 import java.time.temporal.ChronoUnit;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -16,14 +17,16 @@ public class LeaveBalance {
     private final EmployeeRepository employees;
     private final JdbcTemplate db;
     private final SagaOutbox outbox;
+    private final ProcessedEvents inbox;
     private final int allowance;
 
-    public LeaveBalance(EmployeeRepository employees, JdbcTemplate db, SagaOutbox outbox,
+    public LeaveBalance(EmployeeRepository employees, JdbcTemplate db, SagaOutbox outbox, ProcessedEvents inbox,
                         @Value("${saga.annual-days:25}") int allowance) {
         this.employees = employees;
         this.db = db;
         this.outbox = outbox;
         this.allowance = allowance;
+        this.inbox = inbox;
         db.execute("""
             create table if not exists leave_reservation (
                 leave_id bigint primary key, employee_id bigint not null, leave_year integer not null,
@@ -34,7 +37,7 @@ public class LeaveBalance {
     @KafkaListener(topics = Topics.REQUESTED, groupId = "employee-leave-v8")
     @Transactional
     public void validate(LeaveEvent event) {
-        if (!outbox.firstDelivery(event.eventId())) return;
+        if (!inbox.firstDelivery(event.eventId())) return;
         var employee = employees.findById(event.leave().employeeId());
         if (employee.isEmpty()) {
             outbox.enqueue(Topics.INVALID, event.next(event.leave(), "Employé inconnu"));
@@ -53,7 +56,7 @@ public class LeaveBalance {
     @KafkaListener(topics = Topics.VALIDATED, groupId = "employee-leave-v8")
     @Transactional
     public void reserve(LeaveEvent event) {
-        if (!outbox.firstDelivery(event.eventId())) return;
+        if (!inbox.firstDelivery(event.eventId())) return;
         var leave = event.leave();
         int year = leave.startDate().getYear();
         boolean annual = "ANNUAL".equals(leave.type());
@@ -76,7 +79,7 @@ public class LeaveBalance {
     @KafkaListener(topics = Topics.REJECTED, groupId = "employee-leave-v8")
     @Transactional
     public void release(LeaveEvent event) {
-        if (!outbox.firstDelivery(event.eventId())) return;
+        if (!inbox.firstDelivery(event.eventId())) return;
         db.update("update leave_reservation set released=true where leave_id=? and not released", event.leave().id());
     }
 }

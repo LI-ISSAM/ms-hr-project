@@ -17,6 +17,7 @@ import org.springframework.web.server.ResponseStatusException;
 import com.portfolio.contratevent.LeaveEvent;
 import com.portfolio.contratevent.Topics;
 import com.portfolio.sagamessaging.SagaOutbox;
+import com.portfolio.sagamessaging.journal.ProcessedEvents;
 import com.portfolio.leaveservice.entity.SagaPhase;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -33,6 +34,7 @@ public class LeaveService {
 
     private final LeaveRequestRepository repo;
     private final SagaOutbox outbox;
+    private final ProcessedEvents inbox;
     private final TransactionTemplate tx;
 
     public List<LeaveRequest> findAll() {
@@ -105,6 +107,7 @@ public class LeaveService {
     @KafkaListener(topics = Topics.RESERVED, groupId = "leave-decisions-v8")
     @Transactional
     public void ready(LeaveEvent event) {
+        if (!inbox.firstDelivery(event.eventId())) return;
         LeaveRequest row = locked(event.leave().id());
         if (row.getSagaPhase() != SagaPhase.VALIDATING) return;
         row.setEmployeeEmail(event.leave().email());
@@ -115,6 +118,7 @@ public class LeaveService {
     @KafkaListener(topics = {Topics.INVALID, Topics.INSUFFICIENT}, groupId = "leave-decisions-v8")
     @Transactional
     public void refused(LeaveEvent event) {
+        if (!inbox.firstDelivery(event.eventId())) return;
         LeaveRequest row = locked(event.leave().id());
         if (row.getSagaPhase() != SagaPhase.VALIDATING) return;
         row.setLastEventId(event.eventId());
