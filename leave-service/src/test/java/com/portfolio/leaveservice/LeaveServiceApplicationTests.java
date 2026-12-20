@@ -28,9 +28,13 @@ class LeaveServiceApplicationTests {
         transactions.executeWithoutResult(tx -> {
             service.create(request, key);
             assertEquals(1, db.queryForObject(outboxCount, Integer.class, key));
+            assertEquals(1, db.queryForObject("select count(*) from leave_view where idempotency_key=?",
+                    Integer.class, key));
             tx.setRollbackOnly();
         });
         assertEquals(0, db.queryForObject(outboxCount, Integer.class, key));
+        assertEquals(0, db.queryForObject("select count(*) from leave_view where idempotency_key=?",
+                Integer.class, key));
         assertEquals(0, db.queryForObject("select count(*) from leave_requests where idempotency_key=?",
                 Integer.class, key));
     }

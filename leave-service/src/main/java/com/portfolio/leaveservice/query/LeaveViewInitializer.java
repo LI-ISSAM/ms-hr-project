@@ -44,7 +44,7 @@ public class LeaveViewInitializer implements InitializingBean {
         view.setSagaPhase(row.getSagaPhase());
         view.setEmployeeStatus(row.getSagaPhase() == null ? "UNAVAILABLE" : "PENDING");
         view.setProgress(row.getStatus() == LeaveStatus.PENDING ? 0 : 3);
-        views.save(view);
+        views.saveAndFlush(view);
     }
 
     @Transactional(propagation = Propagation.MANDATORY)

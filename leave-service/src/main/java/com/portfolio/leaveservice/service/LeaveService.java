@@ -6,6 +6,7 @@ import com.portfolio.leaveservice.entity.LeaveRequest;
 import com.portfolio.leaveservice.entity.LeaveStatus;
 import com.portfolio.leaveservice.entity.LeaveType;
 import com.portfolio.leaveservice.repository.LeaveRequestRepository;
+import com.portfolio.leaveservice.query.LeaveViewInitializer;
 import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -36,6 +37,7 @@ public class LeaveService {
     private final SagaOutbox outbox;
     private final ProcessedEvents inbox;
     private final TransactionTemplate tx;
+    private final LeaveViewInitializer views;
 
     public List<LeaveRequest> findAll() {
         return repo.findAll();
@@ -81,6 +83,7 @@ public class LeaveService {
                 req.setSagaPhase(SagaPhase.VALIDATING);
                 req.setIdempotencyKey(idempotencyKey);
                 repo.saveAndFlush(req);
+                views.initialize(req);
                 publish(req, Topics.REQUESTED, null);
                 return new CreationResult<>(req, true);
             });
@@ -134,6 +137,7 @@ public class LeaveService {
         }
         if (row.getSagaPhase() == null) {
             row.setStatus(decision);
+            views.initialize(row);
             return row;
         }
         finish(row, decision, decision == LeaveStatus.REJECTED ? "Refus du responsable" : null);
@@ -187,6 +191,7 @@ public class LeaveService {
         leave.setEndDate(req.endDate());
         leave.setType(req.type());
         leave.setReason(req.reason());
+        views.initialize(leave);
         return repo.save(leave);
     }
 
@@ -197,6 +202,7 @@ public class LeaveService {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "Use the reject endpoint for a saga request");
         }
+        views.deleteLegacy(id);
         repo.delete(leave);
     }
 }
