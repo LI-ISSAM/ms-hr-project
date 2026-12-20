@@ -4,12 +4,10 @@ import com.portfolio.leaveservice.dto.CreationResult;
 import com.portfolio.leaveservice.dto.LeaveUpdateRequest;
 import com.portfolio.leaveservice.entity.LeaveRequest;
 import com.portfolio.leaveservice.entity.LeaveStatus;
-import com.portfolio.leaveservice.entity.LeaveType;
 import com.portfolio.leaveservice.repository.LeaveRequestRepository;
 import com.portfolio.leaveservice.query.LeaveViewInitializer;
 import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -22,15 +20,10 @@ import com.portfolio.sagamessaging.journal.ProcessedEvents;
 import com.portfolio.leaveservice.entity.SagaPhase;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.dao.DataIntegrityViolationException;
-import java.time.LocalDate;
-import java.time.YearMonth;
-import java.time.temporal.ChronoUnit;
-import java.util.List;
 import java.util.Optional;
 
 @Service
 @RequiredArgsConstructor
-@Slf4j
 public class LeaveService {
 
     private final LeaveRequestRepository repo;
@@ -38,23 +31,6 @@ public class LeaveService {
     private final ProcessedEvents inbox;
     private final TransactionTemplate tx;
     private final LeaveViewInitializer views;
-
-    public List<LeaveRequest> findAll() {
-        return repo.findAll();
-    }
-
-    public LeaveRequest findById(Long id) {
-        return repo.findById(id).orElseThrow(() ->
-                new ResponseStatusException(HttpStatus.NOT_FOUND, "Leave request not found: " + id));
-    }
-
-    public List<LeaveRequest> findByEmployee(Long employeeId) {
-        return repo.findByEmployeeId(employeeId);
-    }
-
-    public List<LeaveRequest> findByStatus(LeaveStatus status) {
-        return repo.findByStatus(status);
-    }
 
     public CreationResult<LeaveRequest> create(LeaveRequest req, String idempotencyKey) {
         if (idempotencyKey == null || idempotencyKey.isBlank()) {
@@ -151,26 +127,6 @@ public class LeaveService {
         row.setSagaPhase(SagaPhase.COMPLETED);
         publish(row, decision == LeaveStatus.APPROVED ? Topics.APPROVED : Topics.REJECTED, reason);
     }
-
-    public long countUnpaidDays(Long employeeId , int month, int year){
-        if(month < 1 || month > 12){
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"month must be 1...12");
-        }
-
-        YearMonth ym = YearMonth.of(year,month);
-        LocalDate monthStart = ym.atDay(1);
-        LocalDate monthEnd = ym.atEndOfMonth();
-
-        return repo.findByEmployeeIdAndTypeAndStatus(employeeId, LeaveType.UNPAID, LeaveStatus.APPROVED)
-                .stream()
-                .mapToLong(l -> {
-                    LocalDate from = l.getStartDate().isAfter(monthStart) ? l.getStartDate() : monthStart;
-                    LocalDate to = l.getEndDate().isBefore(monthEnd) ? l.getEndDate() : monthEnd;
-                    return from.isAfter(to) ? 0 : ChronoUnit.DAYS.between(from, to) + 1;
-                })
-                .sum();
-    }
-
 
     @Transactional
     public LeaveRequest update(Long id, LeaveUpdateRequest req) {

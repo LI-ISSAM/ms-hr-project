@@ -7,7 +7,8 @@ import com.portfolio.leaveservice.dto.LeaveDetailsDto;
 import com.portfolio.leaveservice.dto.LeaveUpdateRequest;
 import com.portfolio.leaveservice.entity.LeaveRequest;
 import com.portfolio.leaveservice.entity.LeaveStatus;
-import com.portfolio.leaveservice.service.LeaveAggregationService;
+import com.portfolio.leaveservice.query.LeaveQueries;
+import com.portfolio.leaveservice.query.LeaveView;
 import com.portfolio.leaveservice.service.LeaveService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -22,26 +23,26 @@ import java.util.List;
 public class LeaveController {
 
     private final LeaveService service;
-    private final LeaveAggregationService aggregationService;
+    private final LeaveQueries queries;
 
     @GetMapping
-    public List<LeaveRequest> all() {
-        return service.findAll();
+    public List<LeaveView> all() {
+        return queries.findAll();
     }
 
     @GetMapping("/{id}")
-    public LeaveRequest one(@PathVariable Long id) {
-        return service.findById(id);
+    public LeaveView one(@PathVariable Long id) {
+        return queries.findById(id);
     }
 
     @GetMapping("/employee/{employeeId}")
-    public List<LeaveRequest> byEmployee(@PathVariable Long employeeId) {
-        return service.findByEmployee(employeeId);
+    public List<LeaveView> byEmployee(@PathVariable Long employeeId) {
+        return queries.findByEmployee(employeeId);
     }
 
     @GetMapping("/status/{status}")
-    public List<LeaveRequest> byStatus(@PathVariable LeaveStatus status) {
-        return service.findByStatus(status);
+    public List<LeaveView> byStatus(@PathVariable LeaveStatus status) {
+        return queries.findByStatus(status);
     }
 
     @GetMapping("/employee/{employeeId}/unpaid-days")
@@ -50,7 +51,7 @@ public class LeaveController {
                                     @RequestParam int year
                                     ){
         return new UnpaidDaysDto(employeeId,month,year,
-                service.countUnpaidDays(employeeId,month,year)
+                queries.countUnpaidDays(employeeId,month,year)
                 );
     }
 
@@ -83,10 +84,10 @@ public class LeaveController {
 
     @GetMapping("/{id}/details")
     public LeaveDetailsDto details (@PathVariable Long id){
-        return aggregationService.getDetails(id);
+        return queries.getDetails(id);
     }
     @GetMapping("/details")
     public List<LeaveDetailsDto> listDetails(@RequestParam(required = false) LeaveStatus status){
-        return aggregationService.listDetails(status);
+        return queries.listDetails(status);
     }
 }
